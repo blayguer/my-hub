@@ -425,7 +425,7 @@ local body = new("Frame", {
 }, main)
 
 local sidebar = new("Frame", {
-	Size = UDim2.fromOffset(196, 0),
+	Size = UDim2.new(0, 196, 1, 0),
 	BackgroundColor3 = Theme.sidebar,
 	BorderSizePixel = 0,
 }, body)
@@ -434,6 +434,14 @@ local sidebarList = new("Frame", {
 	Size = UDim2.new(1, -16, 1, -70),
 	Position = UDim2.fromOffset(8, 8),
 	BackgroundTransparency = 1,
+}, sidebar)
+
+new("Frame", {
+	Size = UDim2.new(0, 1, 1, 0),
+	Position = UDim2.new(1, -1, 0, 0),
+	BackgroundColor3 = Theme.stroke,
+	BackgroundTransparency = 0.5,
+	BorderSizePixel = 0,
 }, sidebar)
 
 new("UIListLayout", {
