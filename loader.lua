@@ -1,29 +1,36 @@
 --[[
 ============================================================================
-  MY HUB  ·  loader.lua   (v2 - gallery cards)
+  MY HUB  ·  loader.lua   (v3 - zero config)
 ----------------------------------------------------------------------------
-  واجهة على شكل macOS: sidebar على اليسار + كارتات فيها:
-      [ صورة السكريبت ]
-      اسم السكريبت
-      اسم الماب / اللعبة
+  ما كايناش لائحة. اللودر كيقرا مجلد scripts/ من GitHub بوحدو:
 
-  كلشي كيجي من GitHub:
-      manifest.lua  ->  قائمة التابات والسكريبتات والصور
-      scripts/*.lua ->  كود السكريبت
-      thumbs/*.png  ->  الصور (كيتحولو لـ rbxasset محلياً)
+      scripts/ESP.lua            -> كارت "ESP"        فـ تاب Main
+      scripts/Visuals/Box.lua    -> كارت "Box"        فـ تاب Visuals
+      thumbs/ESP.png             -> صورة الكارت (اختياري)
+
+  كيفاش تزيد سكريبت:
+      GitHub -> scripts -> Add file -> Create new file -> سميتو.lua
+      -> لصق الكود -> Commit changes
+
+  وكيفاش تبدل واحد: حلو -> Edit -> Commit. خلاص.
 ============================================================================
 ]]
 
 local CONFIG = {
-	HubName      = "My Hub",
-	RawBase      = "https://raw.githubusercontent.com/blayguer/my-hub/main/",
-	ManifestFile = "manifest.lua",
-	CacheFolder  = "MyHubCache",
-
-	Keybind      = Enum.KeyCode.RightControl,
-	WindowWidth  = 940,
+	HubName   = "My Hub",
+	Owner     = "blayguer",
+	Repo      = "my-hub",
+	Branch    = "main",
+	ScriptsDir = "scripts",
+	ThumbsDir  = "thumbs",
+	CacheFolder = "MyHubCache",
+	Keybind    = Enum.KeyCode.RightControl,
+	WindowWidth = 940,
 	WindowHeight = 620,
 }
+
+local RawBase = ("https://raw.githubusercontent.com/%s/%s/%s/"):format(CONFIG.Owner, CONFIG.Repo, CONFIG.Branch)
+local TreeUrl = ("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1"):format(CONFIG.Owner, CONFIG.Repo, CONFIG.Branch)
 
 local Theme = {
 	bg        = Color3.fromRGB(30, 30, 32),
@@ -39,10 +46,10 @@ local Theme = {
 	green     = Color3.fromRGB(40, 200, 64),
 }
 
-local Players     = game:GetService("Players")
-local UIS         = game:GetService("UserInputService")
+local Players      = game:GetService("Players")
+local UIS          = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
-local StarterGui  = game:GetService("StarterGui")
+local StarterGui   = game:GetService("StarterGui")
 
 --// helpers ---------------------------------------------------------------
 
@@ -52,10 +59,6 @@ end
 
 local function withBust(url)
 	return url .. (url:find("?", 1, true) and "&" or "?") .. "t=" .. uniq()
-end
-
-local function isUrl(text)
-	return type(text) == "string" and text:match("^https?://") ~= nil
 end
 
 local function httpGet(url)
@@ -124,54 +127,99 @@ local function corner(object, radius)
 	new("UICorner", { CornerRadius = UDim.new(0, radius or 8) }, object)
 end
 
---// manifest --------------------------------------------------------------
-
-local function parseManifest(body)
-	local chunk, compileError = loadstring(body, "@hub_manifest")
-	if not chunk then
-		return nil, "Manifest syntax error: " .. tostring(compileError)
-	end
-	local ok, result = pcall(chunk)
-	if not ok then
-		return nil, "Manifest runtime error: " .. tostring(result)
-	end
-	if type(result) ~= "table" then
-		return nil, "Manifest must return a table"
-	end
-	return result
+local function prettyName(fileName)
+	local base = fileName:gsub("%.lua$", "")
+	base = base:gsub("[_%-]+", " ")
+	return base
 end
 
-local function fetchManifest()
-	local body, httpError = httpGet(withBust(CONFIG.RawBase .. CONFIG.ManifestFile))
+--// قراءة الملفات من GitHub ----------------------------------------------
+
+local function fetchTree()
+	local body, httpError = httpGet(withBust(TreeUrl))
+	if body then
+		local ok, decoded = pcall(function()
+			return game:GetService("HttpService"):JSONDecode(body)
+		end)
+		if ok and decoded and decoded.tree then
+			writeCache("tree.json", body)
+			return decoded, nil
+		end
+		return nil, "Bad API response"
+	end
+	return nil, httpError
+end
+
+local function readCachedTree()
+	local body = readCache("tree.json")
 	if not body then
-		return nil, httpError
+		return nil
 	end
-	local parsed, parseError = parseManifest(body)
-	if parsed then
-		writeCache("manifest.lua", body)
+	local ok, decoded = pcall(function()
+		return game:GetService("HttpService"):JSONDecode(body)
+	end)
+	if ok then
+		return decoded
 	end
-	return parsed, parseError
+	return nil
 end
 
-local manifest, manifestError = fetchManifest()
-local offline = false
+local thumbIndex = {}
 
-if not manifest then
-	local cached = readCache("manifest.lua")
-	if cached then
-		local parsed = parseManifest(cached)
-		if parsed then
-			manifest, offline = parsed, true
+local function indexImages(tree)
+	thumbIndex = {}
+	for _, item in ipairs(tree) do
+		if item.type == "blob" and item.path:sub(1, #CONFIG.ThumbsDir + 1) == CONFIG.ThumbsDir .. "/" then
+			local fileName = item.path:match("([^/]+)$")
+			local base = fileName:gsub("%.[%w]+$", "")
+			thumbIndex[base:lower()] = item.path
 		end
 	end
 end
 
-if not manifest then
-	manifest = { HubName = CONFIG.HubName, Version = "?", Categories = {} }
-	offline = true
-end
+local function collectScripts(tree)
+	local categories = {}
+	local order = {}
 
-local VERSION = tostring(manifest.Version or "?")
+	for _, item in ipairs(tree) do
+		if item.type == "blob" and item.path:sub(1, #CONFIG.ScriptsDir + 1) == CONFIG.ScriptsDir .. "/" and item.path:sub(-4) == ".lua" then
+			local relative = item.path:sub(#CONFIG.ScriptsDir + 2)
+			local category = "Main"
+			local fileName = relative
+
+			local slash = relative:find("/", 1, true)
+			if slash then
+				category = relative:sub(1, slash - 1)
+				fileName = relative:sub(slash + 1)
+			end
+
+			if not categories[category] then
+				categories[category] = {}
+				order[#order + 1] = category
+			end
+
+			categories[category][#categories[category] + 1] = {
+				Name = prettyName(fileName),
+				Map = category,
+				Path = item.path,
+				Url = RawBase .. item.path,
+				Image = thumbIndex[fileName:gsub("%.lua$", ""):lower()],
+			}
+		end
+	end
+
+	for _, list in pairs(categories) do
+		table.sort(list, function(a, b)
+			return a.Name:lower() < b.Name:lower()
+		end)
+	end
+
+	table.sort(order, function(a, b)
+		return a:lower() < b:lower()
+	end)
+
+	return categories, order
+end
 
 --// الصور ----------------------------------------------------------------
 
@@ -180,40 +228,30 @@ local imageQueue = {}
 local activeDownloads = 0
 local MAX_DOWNLOADS = 4
 
-local function buildImageUrl(value)
-	if not value or value == "" then
+local function loadImageAsset(path)
+	if not path or path == "" then
 		return nil
 	end
-	if isUrl(value) then
-		return value
-	end
-	return CONFIG.RawBase .. value
-end
-
-local function loadImageAsset(value)
-	local url = buildImageUrl(value)
-	if not url then
-		return nil
-	end
+	local url = RawBase .. path
 	if imageCache[url] ~= nil then
 		return imageCache[url] or nil
 	end
 
-	local fileName = "img_" .. safeName(VERSION) .. "_" .. safeName(url:match("([^/]+)$") or "img.png")
-	local path = cachePath(fileName)
+	local fileName = "img_" .. safeName(url:match("([^/]+)$") or "img.png")
+	local localPath = cachePath(fileName)
 
 	local function toAsset()
 		if type(getcustomasset) ~= "function" then
 			return nil
 		end
-		local ok, asset = pcall(getcustomasset, path)
+		local ok, asset = pcall(getcustomasset, localPath)
 		if ok and type(asset) == "string" and #asset > 0 then
 			return asset
 		end
 		return nil
 	end
 
-	if type(isfile) == "function" and isfile(path) then
+	if type(isfile) == "function" and isfile(localPath) then
 		local asset = toAsset()
 		if asset then
 			imageCache[url] = asset
@@ -221,10 +259,10 @@ local function loadImageAsset(value)
 		end
 	end
 
-	local bytes, err = httpGet(withBust(url))
+	local bytes = httpGet(withBust(url))
 	if not bytes then
 		imageCache[url] = false
-		return nil, err
+		return nil
 	end
 
 	writeCache(fileName, bytes)
@@ -239,7 +277,7 @@ local function pumpImages()
 		activeDownloads += 1
 
 		task.spawn(function()
-			local asset, err = loadImageAsset(job.image)
+			local asset = loadImageAsset(job.image)
 			activeDownloads -= 1
 
 			if asset and job.label and job.label.Parent then
@@ -258,8 +296,7 @@ end
 --// تشغيل السكريبت --------------------------------------------------------
 
 local function runScript(entry, statusLabel)
-	local label = tostring(entry.Name or "Script")
-	local cachedName = "script_" .. safeName(label)
+	local cachedName = "script_" .. safeName(entry.Name)
 
 	local function setStatus(text, color)
 		if statusLabel and statusLabel.Parent then
@@ -269,41 +306,35 @@ local function runScript(entry, statusLabel)
 	end
 
 	task.spawn(function()
-		if not entry.Url or entry.Url == "" then
-			setStatus("no Url", Theme.red)
-			return
-		end
-
 		setStatus("loading...", Theme.accent)
 
-		local source, httpError = httpGet(withBust(entry.Url))
-		if not source then
-			source = readCache(cachedName)
-		else
+		local source = httpGet(withBust(entry.Url))
+		if source then
 			writeCache(cachedName, source)
+		else
+			source = readCache(cachedName)
 		end
 
 		if not source then
 			setStatus("download failed", Theme.red)
-			notify(label, tostring(httpError or "download failed"))
 			return
 		end
 
-		local chunk, compileError = loadstring(source, "@" .. safeName(label))
+		local chunk, compileError = loadstring(source, "@" .. safeName(entry.Name))
 		if not chunk then
 			setStatus("syntax error", Theme.red)
-			notify(label .. " · syntax error", tostring(compileError))
+			notify(entry.Name .. " · syntax error", tostring(compileError))
 			return
 		end
 
 		local ok, runError = pcall(chunk)
 		if not ok then
 			setStatus("crashed", Theme.red)
-			notify(label .. " · crashed", tostring(runError))
+			notify(entry.Name .. " · crashed", tostring(runError))
 			return
 		end
 
-		setStatus(tostring(entry.Map or "ran"), Theme.green)
+		setStatus("running", Theme.green)
 	end)
 end
 
@@ -354,24 +385,11 @@ local main = new("Frame", {
 
 corner(main, 14)
 
-local stroke = new("UIStroke", {
+new("UIStroke", {
 	Color = Theme.stroke,
 	Thickness = 1,
 	Transparency = 0.4,
 }, main)
-
--- حجم متكيف مع الشاشات الصغيرة
-local function fitScale()
-	local viewport = main.AbsoluteSize
-	local camera = workspace.CurrentCamera
-	local size = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	local scale = math.min(1, (size.X - 40) / CONFIG.WindowWidth, (size.Y - 40) / CONFIG.WindowHeight)
-	local uiScale = main:FindFirstChildOfClass("UIScale")
-	if not uiScale then
-		uiScale = new("UIScale", {}, main)
-	end
-	uiScale.Scale = math.clamp(scale, 0.55, 1)
-end
 
 -- شريط العنوان
 local topbar = new("Frame", {
@@ -397,22 +415,22 @@ local closeButton = new("TextButton", {
 	Text = "",
 }, topbar)
 
-local titleLabel = new("TextLabel", {
+new("TextLabel", {
 	Size = UDim2.fromScale(1, 1),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamMedium,
-	Text = tostring(manifest.HubName or CONFIG.HubName),
+	Text = CONFIG.HubName,
 	TextSize = 14,
 	TextColor3 = Theme.text,
 }, topbar)
 
-local subtitleLabel = new("TextLabel", {
-	Size = UDim2.fromOffset(200, 20),
-	Position = UDim2.new(1, -220, 0.5, -10),
+local syncLabel = new("TextLabel", {
+	Size = UDim2.fromOffset(260, 20),
+	Position = UDim2.new(1, -280, 0.5, -10),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
-	Text = "v" .. VERSION .. (offline and "  ·  cached" or ""),
-	TextSize = 12,
+	Text = "syncing...",
+	TextSize = 11,
 	TextColor3 = Theme.subtext,
 	TextXAlignment = Enum.TextXAlignment.Right,
 }, topbar)
@@ -451,29 +469,17 @@ new("UIListLayout", {
 
 new("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }, sidebarList)
 
-local versionLabel = new("TextLabel", {
-	Size = UDim2.new(1, -24, 0, 18),
-	Position = UDim2.new(0, 12, 1, -46),
+local footer = new("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 32),
+	Position = UDim2.new(0, 12, 1, -40),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
-	Text = "github.com/blayguer/my-hub",
-	TextSize = 10,
+	Text = "scripts/ folder = cards\nAdd a .lua file on GitHub",
+	TextSize = 9,
 	TextColor3 = Color3.fromRGB(96, 96, 104),
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Bottom,
 }, sidebar)
-
-local updateButton = new("TextButton", {
-	Size = UDim2.new(1, -24, 0, 24),
-	Position = UDim2.new(0, 12, 1, -26),
-	BackgroundColor3 = Theme.accent,
-	Text = "Check for updates",
-	Font = Enum.Font.GothamMedium,
-	TextSize = 11,
-	TextColor3 = Color3.new(1, 1, 1),
-	Visible = false,
-	BorderSizePixel = 0,
-}, sidebar)
-corner(updateButton, 6)
 
 local content = new("Frame", {
 	Size = UDim2.new(1, -196, 1, 0),
@@ -482,11 +488,11 @@ local content = new("Frame", {
 }, body)
 
 local heading = new("TextLabel", {
-	Size = UDim2.new(1, -48, 0, 22),
+	Size = UDim2.new(1, -240, 0, 22),
 	Position = UDim2.fromOffset(24, 16),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
-	Text = "All scripts",
+	Text = "All",
 	TextSize = 16,
 	TextColor3 = Theme.text,
 	TextXAlignment = Enum.TextXAlignment.Left,
@@ -502,6 +508,19 @@ local counter = new("TextLabel", {
 	TextColor3 = Theme.subtext,
 	TextXAlignment = Enum.TextXAlignment.Left,
 }, content)
+
+local refreshButton = new("TextButton", {
+	Size = UDim2.fromOffset(96, 26),
+	Position = UDim2.new(1, -120, 0, 16),
+	BackgroundColor3 = Theme.panel,
+	Text = "Refresh",
+	Font = Enum.Font.GothamMedium,
+	TextSize = 11,
+	TextColor3 = Theme.text,
+	BorderSizePixel = 0,
+	AutoButtonColor = false,
+}, content)
+corner(refreshButton, 7)
 
 local scroll = new("ScrollingFrame", {
 	Size = UDim2.new(1, -32, 1, -70),
@@ -522,6 +541,19 @@ new("UIGridLayout", {
 	SortOrder = Enum.SortOrder.LayoutOrder,
 	HorizontalAlignment = Enum.HorizontalAlignment.Left,
 }, scroll)
+
+local emptyLabel = new("TextLabel", {
+	Size = UDim2.new(1, -48, 0, 60),
+	Position = UDim2.fromOffset(24, 100),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	Text = "No scripts yet.\nGitHub -> scripts -> Add file -> Create new file -> name.lua",
+	TextSize = 12,
+	TextColor3 = Theme.subtext,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextWrapped = true,
+	Visible = false,
+}, content)
 
 --// كارت السكريبت ---------------------------------------------------------
 
@@ -570,7 +602,7 @@ local function createCard(entry, layoutOrder)
 
 	thumbHolder.BackgroundTransparency = 1
 
-	local nameLabel = new("TextLabel", {
+	new("TextLabel", {
 		Size = UDim2.new(1, -20, 0, 18),
 		Position = UDim2.fromOffset(10, 122),
 		BackgroundTransparency = 1,
@@ -582,12 +614,12 @@ local function createCard(entry, layoutOrder)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	}, card)
 
-	local mapLabel = new("TextLabel", {
+	new("TextLabel", {
 		Size = UDim2.new(1, -20, 0, 16),
 		Position = UDim2.fromOffset(10, 141),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
-		Text = tostring(entry.Map or "Universal"),
+		Text = tostring(entry.Map or "Main"),
 		TextSize = 11,
 		TextColor3 = Theme.subtext,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -599,7 +631,7 @@ local function createCard(entry, layoutOrder)
 		Position = UDim2.fromOffset(10, 182),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
-		Text = entry.Description and tostring(entry.Description) or "Click to run",
+		Text = "Click to run",
 		TextSize = 10,
 		TextColor3 = Theme.subtext,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -627,7 +659,7 @@ local function createCard(entry, layoutOrder)
 		runScript(entry, statusLabel)
 	end)
 
-	if entry.Image and entry.Image ~= "" then
+	if entry.Image then
 		table.insert(imageQueue, {
 			image = entry.Image,
 			label = thumb,
@@ -638,20 +670,14 @@ local function createCard(entry, layoutOrder)
 	return card
 end
 
---// التابات ---------------------------------------------------------------
+--// بناء التابات والكارتات ------------------------------------------------
 
-local categories = manifest.Categories or {}
+local categories = {}
+local categoryOrder = {}
 local currentFilter = "All"
+local syncedAt = "never"
 
-local function allScripts()
-	local list = {}
-	for _, category in ipairs(categories) do
-		for _, entry in ipairs(category.Scripts or {}) do
-			list[#list + 1] = entry
-		end
-	end
-	return list
-end
+local sidebarItems = {}
 
 local function refreshGrid()
 	for _, child in ipairs(scroll:GetChildren()) do
@@ -662,19 +688,19 @@ local function refreshGrid()
 
 	local list
 	if currentFilter == "All" then
-		list = allScripts()
-	else
-		for _, category in ipairs(categories) do
-			if tostring(category.Name) == currentFilter then
-				list = category.Scripts or {}
-				break
+		list = {}
+		for _, name in ipairs(categoryOrder) do
+			for _, entry in ipairs(categories[name]) do
+				list[#list + 1] = entry
 			end
 		end
-		list = list or {}
+	else
+		list = categories[currentFilter] or {}
 	end
 
 	heading.Text = currentFilter
-	counter.Text = #list .. " script" .. (#list == 1 and "" or "s")
+	counter.Text = #list .. " script" .. (#list == 1 and "" or "s") .. "  ·  synced " .. syncedAt
+	emptyLabel.Visible = (#list == 0)
 
 	for index, entry in ipairs(list) do
 		createCard(entry, index)
@@ -683,16 +709,15 @@ local function refreshGrid()
 	pumpImages()
 end
 
-local sidebarItems = {}
 local function selectCategory(name)
 	currentFilter = name
-	for label, frame in pairs(sidebarItems) do
+	for label, button in pairs(sidebarItems) do
 		if label == name then
-			frame.BackgroundTransparency = 0
-			frame.TextColor3 = Theme.text
+			button.BackgroundTransparency = 0
+			button.TextColor3 = Theme.text
 		else
-			frame.BackgroundTransparency = 1
-			frame.TextColor3 = Theme.subtext
+			button.BackgroundTransparency = 1
+			button.TextColor3 = Theme.subtext
 		end
 	end
 	refreshGrid()
@@ -727,65 +752,75 @@ local function addSidebarItem(name, order)
 	end)
 
 	item.MouseButton1Click:Connect(function()
-		for label, button in pairs(sidebarItems) do
-			button.TextColor3 = (label == name) and Theme.text or Theme.subtext
-		end
 		selectCategory(name)
 	end)
-
-	return item
 end
 
-addSidebarItem("All", 1)
-for index, category in ipairs(categories) do
-	addSidebarItem(tostring(category.Name or ("Tab " .. index)), index + 1)
+local function rebuildSidebar()
+	for _, item in pairs(sidebarItems) do
+		item:Destroy()
+	end
+	sidebarItems = {}
+
+	addSidebarItem("All", 1)
+	for index, name in ipairs(categoryOrder) do
+		addSidebarItem(name, index + 1)
+	end
 end
 
---// التحديثات -------------------------------------------------------------
+local function applyTree(tree, offline)
+	indexImages(tree)
+	categories, categoryOrder = collectScripts(tree)
+	syncedAt = os.date("%H:%M")
 
-local function applyUpdate(newManifest)
-	manifest = newManifest
-	VERSION = tostring(manifest.Version or "?")
-	subtitleLabel.Text = "v" .. VERSION
-	categories = manifest.Categories or {}
-	refreshGrid()
-	notify("My Hub", "Updated to v" .. VERSION)
+	rebuildSidebar()
+
+	if not categories[currentFilter] and currentFilter ~= "All" then
+		currentFilter = "All"
+	end
+
+	selectCategory(currentFilter)
+
+	if offline then
+		syncLabel.Text = "offline copy · " .. syncedAt
+	else
+		syncLabel.Text = "synced " .. syncedAt
+	end
 end
 
-local pendingUpdate = nil
+local function sync()
+	syncLabel.Text = "syncing..."
+	local tree, err = fetchTree()
 
-local function checkForUpdates(showResult)
-	local fresh, err = fetchManifest()
-	if not fresh then
-		if showResult then
-			notify("Update check failed", tostring(err))
-		end
+	if tree and tree.tree then
+		applyTree(tree.tree, false)
 		return
 	end
 
-	if tostring(fresh.Version) ~= VERSION then
-		pendingUpdate = fresh
-		updateButton.Text = "Update to v" .. tostring(fresh.Version)
-		updateButton.Visible = true
-		if showResult then
-			notify("Update available", "v" .. tostring(fresh.Version))
-		end
-	elseif showResult then
-		notify("Up to date", "You are on v" .. VERSION)
-	end
-end
-
-updateButton.MouseButton1Click:Connect(function()
-	if not pendingUpdate then
+	local cached = readCachedTree()
+	if cached and cached.tree then
+		applyTree(cached.tree, true)
+		notify("Using cached list", tostring(err or "GitHub not reachable"))
 		return
 	end
-	local fresh = pendingUpdate
-	pendingUpdate = nil
-	updateButton.Visible = false
-	applyUpdate(fresh)
+
+	syncLabel.Text = "sync failed"
+	emptyLabel.Text = "تعذر الاتصال بـ GitHub.\n" .. tostring(err or "")
+	emptyLabel.Visible = true
+	notify("Sync failed", tostring(err or "unknown error"))
+end
+
+refreshButton.MouseEnter:Connect(function()
+	refreshButton.BackgroundColor3 = Theme.panelOpen
 end)
 
-updateButton.Visible = false
+refreshButton.MouseLeave:Connect(function()
+	refreshButton.BackgroundColor3 = Theme.panel
+end)
+
+refreshButton.MouseButton1Click:Connect(function()
+	sync()
+end)
 
 --// السحب والإغلاق --------------------------------------------------------
 
@@ -833,19 +868,20 @@ end)
 
 --// التشغيل ---------------------------------------------------------------
 
-selectCategory("All")
-fitScale()
-
-task.spawn(function()
-	main:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitScale)
-end)
-
-if manifestError then
-	notify("Could not reach GitHub", tostring(manifestError) .. (offline and " (using cache)" or ""))
-else
-	task.spawn(function()
-		checkForUpdates(false)
-	end)
+local function fitScale()
+	local camera = workspace.CurrentCamera
+	local size = camera and camera.ViewportSize or Vector2.new(1280, 720)
+	local scale = math.min(1, (size.X - 40) / CONFIG.WindowWidth, (size.Y - 40) / CONFIG.WindowHeight)
+	local uiScale = main:FindFirstChildOfClass("UIScale")
+	if not uiScale then
+		uiScale = new("UIScale", {}, main)
+	end
+	uiScale.Scale = math.clamp(scale, 0.55, 1)
 end
 
-print("[MyHub] loaded v" .. VERSION)
+fitScale()
+main:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitScale)
+
+task.spawn(sync)
+
+print("[MyHub] v3 started")
