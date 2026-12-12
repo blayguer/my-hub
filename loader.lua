@@ -130,6 +130,7 @@ end
 local function prettyName(fileName)
 	local base = fileName:gsub("%.lua$", "")
 	base = base:gsub("[_%-]+", " ")
+	base = base:gsub("^%l", string.upper)
 	return base
 end
 
