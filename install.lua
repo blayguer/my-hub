@@ -11,30 +11,6 @@
 
 local LOADER_URL = "https://raw.githubusercontent.com/blayguer/my-hub/main/loader.lua"
 
---// قفل: غير هاد الحسابات ينجمو يشغّلو الهب
-local ALLOWED_IDS = { 36608060 }
-
-local Players = game:GetService("Players")
-local localPlayer = Players.LocalPlayer
-
-if not localPlayer then
-	warn("[Hub] no LocalPlayer")
-	return
-end
-
-local allowed = false
-for _, id in ipairs(ALLOWED_IDS) do
-	if localPlayer.UserId == id then
-		allowed = true
-		break
-	end
-end
-
-if not allowed then
-	warn("[Hub] private hub - access denied")
-	return
-end
-
 local ok, source = pcall(function()
 	return game:HttpGet(LOADER_URL .. "?t=" .. tostring(os.time()))
 end)
