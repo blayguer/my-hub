@@ -1,36 +1,33 @@
 --[[
 ============================================================================
-  manifest.lua   (لائحة السكريبتات ديالك)
+  manifest.lua   (v2 - gallery)
 ----------------------------------------------------------------------------
-  هنا كتنظم السكريبتات: كل Category = تاب فـ المنيو،
-  و كل Script = زر (Button) داخل ديك التاب.
+  كل Category = تاب فـ الـ sidebar.
+  كل Script = كارت فـ الـ grid: صورة + اسم + اسم الماب.
 
-  باش تزيد سكريبت جديد: زيد بلوك { Name, Description, Url } فـ Scripts.
-  باش تحيد واحد: امسح البلوك ديالو.
-  من بعد ما تبدل هاد الملف فـ GitHub -> كل الناس كيشوفو التغيير أوتوماتيكياً.
+  الحقول:
+      Name        اسم السكريبت
+      Map         اسم الماب / اللعبة (كيبان تحت الاسم)
+      Image       مسار الصورة داخل الريبو (مثلاً thumbs/esp.png)
+      Description نص صغير فـ الكارت
+      Url         رابط الكود الخام
 ============================================================================
 ]]
 
 return {
 	HubName = "My Hub",
-	Version = "1.0.0",                 -- بدلها كل مرة كتدير تحديث (مثلاً 1.0.1)
+	Version = "2.0.0",
 	Updated = "2026-12-12",
 
 	Categories = {
 		{
 			Name = "Main",
-			Image = "rbxassetid://18821914323",
-			Description = "Start here. Add your own scripts to this list.",
-
 			Scripts = {
 				{
 					Name = "Example Script",
-					Description = "A test script. Replace its Url with your own file.",
-					Url = "https://raw.githubusercontent.com/blayguer/my-hub/main/scripts/example.lua",
-				},
-				{
-					Name = "Example 2",
-					Description = "One more button so you can see the layout.",
+					Map = "Universal",
+					Description = "Test card - press to run",
+					Image = "thumbs/example.png",
 					Url = "https://raw.githubusercontent.com/blayguer/my-hub/main/scripts/example.lua",
 				},
 			},
@@ -38,13 +35,12 @@ return {
 
 		{
 			Name = "Visuals",
-			Image = "rbxassetid://10734950309",
-			Description = "ESP, boxes, tracers, whatever you have.",
-
 			Scripts = {
 				{
 					Name = "Example ESP",
-					Description = "Points to the example file too - swap the Url.",
+					Map = "Universal",
+					Description = "Swap the Url with your script",
+					Image = "thumbs/esp.png",
 					Url = "https://raw.githubusercontent.com/blayguer/my-hub/main/scripts/example.lua",
 				},
 			},
@@ -52,13 +48,12 @@ return {
 
 		{
 			Name = "Combat",
-			Image = "rbxassetid://10734950309",
-			Description = "Your combat scripts go here.",
-
 			Scripts = {
 				{
 					Name = "Example Combat",
-					Description = "Same example file - swap the Url.",
+					Map = "Universal",
+					Description = "Swap the Url with your script",
+					Image = "thumbs/combat.png",
 					Url = "https://raw.githubusercontent.com/blayguer/my-hub/main/scripts/example.lua",
 				},
 			},
