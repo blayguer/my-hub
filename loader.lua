@@ -32,6 +32,29 @@ local CONFIG = {
 local RawBase = ("https://raw.githubusercontent.com/%s/%s/%s/"):format(CONFIG.Owner, CONFIG.Repo, CONFIG.Branch)
 local TreeUrl = ("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1"):format(CONFIG.Owner, CONFIG.Repo, CONFIG.Branch)
 
+--// قفل: غير هاد الحسابات ينجمو يشغّلو الهب
+local ALLOWED_IDS = { 36608060 }
+
+do
+	local Players = game:GetService("Players")
+	local localPlayer = Players.LocalPlayer
+	local allowed = false
+
+	if localPlayer then
+		for _, id in ipairs(ALLOWED_IDS) do
+			if localPlayer.UserId == id then
+				allowed = true
+				break
+			end
+		end
+	end
+
+	if not allowed then
+		warn("[MyHub] private hub - access denied")
+		return
+	end
+end
+
 local Theme = {
 	bg        = Color3.fromRGB(30, 30, 32),
 	panel     = Color3.fromRGB(42, 42, 46),
